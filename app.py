@@ -27,6 +27,8 @@ from sellersprite_connector import sync_results as sellersprite_sync_results
 from sellersprite_connector import validate_sellersprite_url
 from amazon_browser_connector import AmazonBrowserSession
 from amazon_review_connector import collect_reviews as amazon_collect_reviews
+from research_reports import build_report, classify_fountain, is_fountain_category
+from research_presentation import presentation
 
 
 ROOT = Path(__file__).resolve().parent
@@ -225,6 +227,11 @@ def connect():
                     source_period TEXT NOT NULL DEFAULT '', sample_count INTEGER NOT NULL DEFAULT 0,
                     started_at TEXT NOT NULL, finished_at TEXT, status TEXT NOT NULL,
                     conclusions_json TEXT NOT NULL DEFAULT '{}', message TEXT NOT NULL DEFAULT ''
+                  );
+                  CREATE TABLE IF NOT EXISTS research_reports(
+                    id TEXT PRIMARY KEY, category_path TEXT NOT NULL, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, source_hash TEXT NOT NULL DEFAULT '',
+                    input_json TEXT NOT NULL, report_json TEXT NOT NULL
                   );
                 """)
                 columns = {row[1] for row in con.execute("PRAGMA table_info(products)")}
@@ -802,6 +809,10 @@ def choose_review_products(country, category_path="", limit=3):
         params,
     )]
     con.close()
+    if is_fountain_category(category_path):
+        rows = [row for row in rows if classify_fountain(row.get("title"))["status"] == "candidate"]
+        rows.sort(key=lambda row: (row.get("bsr_rank") is None, row.get("bsr_rank") or 0, -(row.get("reviews") or 0)))
+        return deduplicate_products(rows, min(MAX_PRODUCTS_PER_MARKET, limit))
     litter_category = "litter" in category_path.lower() or "猫砂" in category_path
     if litter_category:
         rows = [row for row in rows if classify_litter_product_title(row.get("title"))["status"] == "qualified"]
@@ -1034,6 +1045,126 @@ def json_bytes(value):
     return json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")
 
 
+def save_research_report(payload, imported=False):
+    if not isinstance(payload, dict):
+        raise ValueError("报告须为JSON对象")
+    category = str(payload.get("category_path") or "").strip()
+    countries = payload.get("countries", list(COUNTRIES))
+    if not isinstance(countries, list) or not countries or any(not isinstance(c, str) or c not in COUNTRIES for c in countries):
+        raise ValueError("请至少选择一个支持的国家")
+    source_period = str(payload.get("source_period") or "")
+    if source_period and not re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", source_period):
+        raise ValueError("销量周期使用YYYY-MM格式")
+    if not category:
+        raise ValueError("请填写准确三级类目，避免混入其他品类")
+    if imported:
+        products = payload.get("products", [])
+        reviews = payload.get("reviews", [])
+        coding = payload.get("coding", {})
+        if not isinstance(products, list) or not isinstance(reviews, list) or not isinstance(coding, dict):
+            raise ValueError("products、reviews须为数组，coding须为对象")
+        if len(products) > 20000 or len(reviews) > 100000:
+            raise ValueError("导入数据过大，请按类目拆分")
+        if not all(isinstance(p, dict) for p in products + reviews):
+            raise ValueError("商品与评论记录必须为对象")
+    else:
+        con = connect()
+        try:
+            placeholders = ",".join("?" for _ in countries)
+            products = [dict(r) for r in con.execute(f"SELECT * FROM products WHERE category_path=? AND country IN ({placeholders}) ORDER BY source_date DESC", [category, *countries])]
+            reviews = [dict(r) for r in con.execute(f"SELECT r.* FROM reviews r WHERE r.country IN ({placeholders}) AND EXISTS(SELECT 1 FROM products p WHERE p.country=r.country AND p.asin=r.asin AND p.category_path=?) ORDER BY collected_at DESC", [*countries, category])]
+        finally:
+            con.close()
+        for product in products:
+            try:
+                raw = json.loads(product.get("raw_json") or "{}")
+            except (TypeError, ValueError):
+                raw = {}
+            for key in ("source_period", "sales_period", "price_status", "memberships"):
+                if key in raw:
+                    product[key] = raw[key]
+        coding = {}
+    if not products:
+        raise ValueError("所选国家和类目没有商品；请先搜索或导入数据")
+    for product in products:
+        if not isinstance(product.get("country"), str):
+            raise ValueError("商品country须为国家代码字符串")
+    for review in reviews:
+        sites = review.get("sites", [])
+        if not isinstance(sites, list) or not all(isinstance(s, str) for s in sites):
+            raise ValueError("评论sites须为国家代码字符串数组")
+    preserve_selection = imported and payload.get("preserve_selection") is True
+    inputs = {"category_path": category, "countries": countries, "source_period": source_period,
+              "title": str(payload.get("title") or ""), "products": products, "reviews": reviews,
+              "coding": coding, "limitations": payload.get("limitations", []), "as_of": str(payload.get("as_of") or ""), "preserve_selection": preserve_selection}
+    if not isinstance(inputs["limitations"], list):
+        raise ValueError("limitations须为数组")
+    from research_metrics import normalize_market_rows, supplement_summaries
+    inputs["market_trends"] = normalize_market_rows(payload.get("market_trends", []), countries)
+    inputs["supplement_log"] = payload.get("supplement_log", [])
+    if not isinstance(inputs["supplement_log"], list) or not all(isinstance(x, dict) for x in inputs["supplement_log"]):
+        raise ValueError("补数日志须为对象数组")
+    inputs['review_study'] = payload.get('review_study', {})
+    if not isinstance(inputs['review_study'], dict):
+        raise ValueError('评论研究记录须为对象')
+    inputs['category_context']=payload.get('category_context',{})
+    if not isinstance(inputs['category_context'],dict):
+        raise ValueError('品类研究上下文须为对象')
+    encoded = json.dumps(inputs, ensure_ascii=False, sort_keys=True)
+    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest() if imported else ""
+    con = connect()
+    try:
+        if digest:
+            previous = con.execute("SELECT report_json FROM research_reports WHERE source_hash=?", (digest,)).fetchone()
+            if previous:
+                existing = json.loads(previous[0])
+                existing["presentation"] = presentation(existing)
+                return existing
+        result = build_report(products, reviews, coding, countries, category, title=inputs["title"], limitations=inputs["limitations"], source_period=source_period, preserve_selection=preserve_selection)
+        result.update({"id": uuid.uuid4().hex, "data_as_of": inputs["as_of"], "mode": "导入人工分析快照" if imported else "本地规则报告（新评论待复核）"})
+        if imported and any(entry.get('method') == 'AI逐条原文分析' for entry in coding.values() if isinstance(entry,dict)):
+            result['mode']='导入AI逐条原文分析快照（本地聚合）'
+        result.update({"market_trends": inputs["market_trends"], "supplement_log": inputs["supplement_log"],
+                       "supplement_summary": supplement_summaries(result["products"], countries, source_period)})
+        from review_voice import voice_analysis
+        result['review_study'] = inputs['review_study']
+        result['category_context']=inputs['category_context']
+        if inputs['review_study']:
+            result['voice_analysis'] = voice_analysis(result)
+        result["presentation"] = presentation(result)
+        if not result["products"]:
+            raise ValueError("筛选后没有目标商品；请核对类目与配件排除规则")
+        con.execute("INSERT INTO research_reports VALUES(?,?,?,?,?,?,?)", (result["id"], category, result["title"], result["created_at"], digest, encoded, json.dumps(result, ensure_ascii=False)))
+        conclusions = {"report_id": result["id"], "review_coverage": result["review_coverage"], "development": result["development"], "limitations": result["limitations"]}
+        con.execute("INSERT INTO analysis_runs(id,kind,product_name,category_path,countries,source_period,sample_count,started_at,finished_at,status,conclusions_json,message) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (result["id"], "country_product_report", result["title"], category, json.dumps(countries), source_period, len(result["products"]), result["created_at"], result["created_at"], "COMPLETED", json.dumps(conclusions, ensure_ascii=False), "已保存产品报告；缺失数据与人工复核状态见报告"))
+        con.commit()
+        return result
+    finally:
+        con.close()
+
+
+def research_report(report_id):
+    con = connect()
+    try:
+        row = con.execute("SELECT report_json FROM research_reports WHERE id=?", (report_id,)).fetchone()
+        if not row:
+            return None
+        result = json.loads(row[0])
+        result["presentation"] = presentation(result)
+        return result
+    finally:
+        con.close()
+
+
+def export_research_xlsx(report, view="full"):
+    from research_export import populate_research_workbook
+    book = Workbook()
+    populate_research_workbook(book, report, view=view)
+    output = io.BytesIO()
+    book.save(output)
+    return output.getvalue()
+
+
 def connector_snapshot(run_id):
     with _CONNECTOR_LOCK:
         return dict(_CONNECTOR_RUNS.get(run_id, {}))
@@ -1177,6 +1308,17 @@ class Handler(BaseHTTPRequestHandler):
                     try: row[field]=json.loads(row[field] or ("[]" if field=="countries" else "{}"))
                     except (TypeError,ValueError): pass
             return self.send_json({"items":rows})
+        if path == "/api/research-reports":
+            con = connect()
+            try:
+                rows = [dict(r) for r in con.execute("SELECT id,title,category_path,created_at FROM research_reports ORDER BY created_at DESC LIMIT 100")]
+            finally:
+                con.close()
+            return self.send_json({"items": rows})
+        if path == "/api/research-report":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            report = research_report(q.get("id", [""])[0])
+            return self.send_json(report if report else {"error": "找不到产品报告"}, 200 if report else 404)
         if path == "/api/search-run":
             run_id=urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("id",[""])[0]
             con=connect(); row=con.execute("SELECT * FROM searches WHERE id=?",(run_id,)).fetchone(); con.close()
@@ -1206,6 +1348,12 @@ class Handler(BaseHTTPRequestHandler):
                     filename=part.get_filename(); payload=part.get_payload(decode=True)
                 count=import_rows(filename,payload); return self.send_json({"imported":count})
             data=json.loads(self.body() or b"{}")
+            if path in ("/api/research/generate", "/api/research/import"):
+                try:
+                    result = save_research_report(data, imported=path.endswith("/import"))
+                    return self.send_json(result)
+                except ValueError as exc:
+                    return self.send_json({"error": str(exc)}, 400)
             if path == "/api/search":
                 keyword=str(data.get("keyword","")).strip(); category=str(data.get("category_path","")).strip(); countries=[x for x in data.get("countries",list(COUNTRIES)) if x in COUNTRIES]
                 if not keyword: return self.send_json({"error":"请输入产品名或关键词"},400)
@@ -1237,6 +1385,25 @@ class Handler(BaseHTTPRequestHandler):
 
 class ExportHandler(Handler):
     def do_GET(self):
+        if urllib.parse.urlparse(self.path).path == "/api/research-export.xlsx":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            report = research_report(q.get("id", [""])[0])
+            if not report:
+                return self.send_json({"error": "找不到产品报告"}, 404)
+            try:
+                view = q.get("view", ["full"])[0]
+                if view not in ("brief", "full"):
+                    return self.send_json({"error": "报告视图须为brief或full"}, 400)
+                payload = export_research_xlsx(report, view=view)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.send_header("Content-Disposition", f"attachment; filename=AM-master-{view}-report.xlsx")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            except Exception as exc:
+                self.send_json({"error": str(exc)}, 500)
+            return
         if urllib.parse.urlparse(self.path).path == "/api/export.xlsx":
             try:
                 q=urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); payload=export_xlsx(q.get("category",[""])[0]); self.send_response(200); self.send_header("Content-Type","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"); self.send_header("Content-Disposition","attachment; filename=AM-master-market-analysis.xlsx"); self.send_header("Content-Length",str(len(payload))); self.end_headers(); self.wfile.write(payload)

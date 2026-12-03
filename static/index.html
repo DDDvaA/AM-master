@@ -6,6 +6,7 @@
   <title>AM master | 多国家产品机会与竞品研究</title>
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/connector.css">
+  <link rel="stylesheet" href="/static/reports.css">
 </head>
 <body>
   <div class="app-shell">
@@ -19,6 +20,7 @@
         <button class="nav-item active" data-view="research"><span>⌕</span>市场研究</button>
         <button class="nav-item" data-view="analysis"><span>▤</span>产品对照</button>
         <button class="nav-item" data-view="reviews"><span>◎</span>评论洞察</button>
+        <button class="nav-item" data-view="reports"><span>▥</span>国别产品报告</button>
         <button class="nav-item" data-view="data"><span>▦</span>本地数据</button>
         <div class="side-divider"></div>
         <div class="side-label">数据范围</div>
@@ -76,6 +78,18 @@
           <div class="section-heading"><div><h2>评论原文样本</h2><p>保留原语言，不以翻译内容替换来源证据。</p></div><select id="reviewCountryFilter"><option value="">所有国家</option></select></div>
           <div class="table-wrap"><table><thead><tr><th>国家 / 商品</th><th>星级</th><th>评论标题与原文</th><th>日期</th><th>验证 / 有用</th><th>主题</th><th>来源</th></tr></thead><tbody id="reviewRows"><tr><td colspan="7" class="empty-cell">尚未采集评论</td></tr></tbody></table></div>
         </section>
+        <section class="view" id="view-reports">
+          <div class="page-heading"><div><div class="eyebrow">PRODUCT REPORT / 04</div><h1>国别产品报告</h1><p>飞书11页汇报结构 × AM master 采集、评论与开发证据。</p></div><div class="report-export-actions"><button class="button primary" id="reportBriefExportBtn" disabled>↓ 11页汇报版</button><button class="button secondary" id="reportExportBtn" disabled>↓ 完整证据版</button></div></div>
+          <section class="query-panel">
+            <div class="query-title"><span class="step">04</span><div><h2>选择本机数据生成报告</h2><small>原始数据 → 每国最多100个去重商品 → 证据分析 → 保存独立历史</small></div></div>
+            <label>准确三级类目<input id="reportCategory" placeholder="与市场研究或授权导入时填写的类目一致"></label>
+            <div class="category-grid"><label>销量来源月份（可留空）<input id="reportPeriod" type="month"></label><label>已保存的报告<select id="reportHistory"><option value="">暂无报告</option></select></label><button class="button primary" id="reportGenerateBtn">生成并保存报告</button></div>
+            <div class="country-row compact"><span class="control-caption">目标市场</span><div id="reportCountryChecks" class="country-checks"></div></div>
+            <p class="fineprint">读取本机已采集或授权导入的数据；先在市场研究 / 本地数据中补充商品。新评论仅提示待复核主题，不按星级自动生成好评、差评原因。<label class="report-import">导入带人工编码的分析 JSON<input id="reportImportFile" type="file" accept=".json"></label></p>
+            <div id="reportNotice" class="run-notice hidden" aria-live="polite"></div>
+          </section>
+          <div id="reportResults"><p class="empty-cell">选择历史报告，或基于本机数据生成一份报告。</p></div>
+        </section>
         <section class="view" id="view-data">
           <div class="page-heading"><div><div class="eyebrow">LOCAL DATA / 04</div><h1>数据管理</h1><p>导入历史研究数据，查看本机缓存规模；来源字段随每条记录保留。</p></div><button class="button secondary" id="exportBtn2">↓ 导出 Excel</button></div>
           <div class="data-grid">
@@ -91,5 +105,6 @@
     </div>
   </div>
   <script src="/static/app.js"></script>
+  <script src="/static/reports.js"></script>
 </body>
 </html>

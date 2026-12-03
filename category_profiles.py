@@ -39,10 +39,10 @@ def classify_crate(title):
   return {'status':'excluded','type':'配件/笼罩/托盘','reason':'非笼体'}
  if re.search(r'playpen|exercise pen|puppy pen|laufstall|freilaufgehege|enclos|recinto|parque para|围栏',text,re.I) and not re.search(r'crate|cage|hundebox|jaula|gabbia|笼',text,re.I):
   return {'status':'excluded','type':'围栏','reason':'不是当前Basic Crates节点笼体'}
- if not re.search(r'crate|cage|hundebox|gabbia|gabbiette|jaula|transportbox|笼',text,re.I):
+ if not re.search(r'crate|cage|käfig|kaefig|hundebox|gabbia|gabbiette|jaula|transportbox|faltbox|笼',text,re.I):
   return {'status':'unconfirmed','type':'待核','reason':'标题未确认笼体'}
  if re.search(r'furniture|wood|möbel|meuble|mobili|madera|家具',text,re.I):kind='家具式狗笼'
- elif re.search(r'soft|fabric|stoff|tissu|tessuto|tela|软包',text,re.I):kind='软包便携笼'
+ elif re.search(r'soft|fabric|stoff|weich|tissu|tessuto|tela|软包',text,re.I):kind='软包便携笼'
  elif re.search(r'heavy.?duty|indestruct|escape.?proof|重型',text,re.I):kind='重型金属笼'
  elif re.search(r'plastic|kunststoff|plastique|plastica|plástico',text,re.I) and not re.search(r'metal|wire|stahl|métal|alambre',text,re.I):kind='硬壳运输笼'
  else:kind='基础折叠金属笼'

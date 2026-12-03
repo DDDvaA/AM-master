@@ -11,6 +11,8 @@ class CrateCategoryTests(unittest.TestCase):
   self.assertEqual('家具式狗笼',classify_crate('Wooden dog crate furniture')['type'])
   self.assertEqual('软包便携笼',classify_crate('Soft fabric foldable dog crate')['type'])
   self.assertEqual('基础折叠金属笼',classify_crate('Metal dog crate with plastic tray')['type'])
+  self.assertEqual('基础折叠金属笼',classify_crate('Zusammenklappbarer Hundekäfig aus Metalldraht')['type'])
+  self.assertEqual('软包便携笼',classify_crate('Tragbar weich faltbar käfig für Hund')['type'])
  def test_crate_report_never_inherits_fountain_tasks(self):
   p={'country':'DE','asin':'B000000001','title':'Metal dog crate double door','price':50,'currency':'EUR'}
   r={'country':'DE','asin':'B000000001','review_id':'R1','review_country':'DE','body':'The door latch opened.'}

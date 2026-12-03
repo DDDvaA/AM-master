@@ -236,7 +236,8 @@ def build_report(products, reviews, coding, countries, category_path, *, title="
         if not str(raw.get("review_id") or "").strip():
             continue
         sites = set(raw.get("sites") or []) | {raw.get("country")}
-        if not any((site, str(raw.get("asin") or "").upper()) in product_keys for site in sites):
+        excluded_evidence = isinstance(coding.get(str(raw.get('review_id')or'')),dict) and coding[str(raw.get('review_id')or'')].get('exclude')
+        if not any((site, str(raw.get("asin") or "").upper()) in product_keys for site in sites) and not excluded_evidence:
             continue
         r = normalize_review(raw, coding)
         old = review_map.get(r["review_id"])
